@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Distance Tracker Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #0f172a;
+  }
+  #sidebar {
+    width: 350px;
+    min-width: 350px;
+    height: 100%;
+    overflow-y: auto;
+    background: #111827;
+    color: #e5e7eb;
+    padding: 16px;
+  }
+  #map { flex: 1; height: 100%; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .subtitle { font-size: 12px; color: #9ca3af; margin-bottom: 14px; }
+  .card {
+    background: #1f2937;
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #9ca3af; margin-bottom: 6px; }
+  #total { font-size: 30px; font-weight: 700; color: #34d399; line-height: 1.1; }
+  #straight { font-size: 12px; color: #9ca3af; margin-top: 4px; }
+  input[type="text"] {
+    width: 100%;
+    background: #111827;
+    border: 1px solid #374151;
+    color: #e5e7eb;
+    border-radius: 8px;
+    padding: 10px;
+    font-size: 14px;
+    outline: none;
+  }
+  input[type="text"]:focus { border-color: #3b82f6; }
+  #results { margin-top: 6px; }
+  .result-item {
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .result-item:hover { background: #374151; }
+  .btn-row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  button {
+    background: #374151;
+    color: #e5e7eb;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button:hover { background: #4b5563; }
+  button.danger:hover { background: #7f1d1d; }
+  .stop {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #1f2937;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    font-size: 13px;
+  }
+  .stop-num {
+    min-width: 22px; height: 22px;
+    border-radius: 50%;
+    background: #3b82f6;
+    color: white;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700;
+  }
+  .stop-body { flex: 1; min-width: 0; }
+  .stop-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stop-seg { font-size: 11px; color: #6ee7b7; }
+  .stop-del { background: none; color: #9ca3af; padding: 4px 6px; font-size: 15px; }
+  .stop-del:hover { color: #f87171; background: none; }
+  .hint { font-size: 12px; color: #9ca3af; margin: 0; }
+  .num-marker {
+    background: #3b82f6;
+    color: #fff;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 12px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.4);
+  }
+  @media (max-width: 700px) {
+    body { flex-direction: column-reverse; }
+    #sidebar { width: 100%; min-width: 0; height: 45%; }
+    #map { width: 100%; flex: 1; }
+  }
+</style>
+</head>
+<body>
+
+<aside id="sidebar">
+  <h1>&#128506; Distance Tracker</h1>
+  <div class="subtitle">Add places, see the total distance you travelled</div>
+
+  <div class="card">
+    <div class="label">Total distance</div>
+    <div id="total">0 km</div>
+    <div id="straight"></div>
+  </div>
+
+  <div class="card">
+    <div class="label">Search a place</div>
+    <input id="search" type="text" placeholder="Type a place &hellip;" autocomplete="off" />
+    <div id="results"></div>
+  </div>
+
+  <div class="btn-row">
+    <button id="unitBtn" title="Toggle units">Unit: km</button>
+    <button id="undoBtn">&#8630; Undo last</button>
+    <button id="clearBtn" class="danger">Clear all</button>
+  </div>
+
+  <div class="label">Your stops (<span id="count">0</span>)</div>
+  <div id="stops"><p class="hint">Click anywhere on the map to add a stop. The blue line is your route, and each stop's segment shows the distance from the previous stop.</p></div>
+</aside>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+let stops = JSON.parse(localStorage.getItem('dm.stops') || '[]'); // {id, lat, lng, label}
+let unit  = localStorage.getItem('dm.unit') || 'km';
+
+const map = L.map('map').setView([21, 10], 3);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/">CARTO</a>',
+  maxZoom: 19
+}).addTo(map);
+
+const routeLine = L.polyline([], { color: '#3b82f6', weight: 4, opacity: 0.8 }).addTo(map);
+const markerLayer = L.layerGroup().addTo(map);
+
+// ---------- geometry ----------
+function haversineMeters(a, b) {
+  const R = 6371000;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(b.lat - a.lat), dLon = toRad(b.lng - a.lng);
+  const la1 = toRad(a.lat), la2 = toRad(b.lat);
+  const h = Math.sin(dLat/2)**2 + Math.cos(la1)*Math.cos(la2)*Math.sin(dLon/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function fmtDist(m) {
+  if (unit === 'mi') {
+    const mi = m / 1609.344;
+    return (mi >= 10 ? mi.toFixed(1) : mi.toFixed(2)) + ' mi';
+  }
+  if (m < 1000) return Math.round(m) + ' m';
+  return (m / 1000).toFixed(2) + ' km';
+}
+
+function routeDistance() { // metres, stop 1 -> 2 -> 3 ...
+  let total = 0;
+  for (let i = 1; i < stops.length; i++) total += haversineMeters(stops[i-1], stops[i]);
+  return total;
+}
+
+// ---------- geocoding (Nominatim, free, no API key) ----------
+async function reverseLabel(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=${map.getZoom() + 2}`);
+    const j = await r.json();
+    if (j && j.display_name) return j.display_name;
+  } catch (e) { /* offline or blocked - fall through */ }
+  return null;
+}
+
+async function searchPlaces(q) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&q=${encodeURIComponent(q)}`);
+  const j = await r.json();
+  const box = document.getElementById('results');
+  box.innerHTML = '';
+  j.forEach(p => {
+    const div = document.createElement('div');
+    div.className = 'result-item';
+    div.textContent = p.display_name;
+    div.onclick = () => {
+      addPoint(parseFloat(p.lat), parseFloat(p.lon), p.display_name);
+      document.getElementById('search').value = '';
+      box.innerHTML = '';
+    };
+    box.appendChild(div);
+  });
+}
+
+// ---------- stops ----------
+function addPoint(lat, lng, label) {
+  const stop = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), lat, lng, label: label || null };
+  stops.push(stop);
+  refresh();
+  map.flyTo([lat, lng], Math.max(map.getZoom(), 13));
+
+  if (!label) {
+    // clicked raw map: ask OSM what's there, then update the list
+    reverseLabel(lat, lng).then(name => {
+      if (name) {
+        const s = stops.find(x => x.id === stop.id);
+        if (s) { s.label = name; refresh(); }
+      }
+    });
+  }
+}
+
+function removePoint(id) {
+  stops = stops.filter(s => s.id !== id);
+  refresh();
+}
+
+function refresh() {
+  localStorage.setItem('dm.stops', JSON.stringify(stops));
+
+  markerLayer.clearLayers();
+  stops.forEach((s, i) => {
+    L.marker([s.lat, s.lng], {
+      icon: L.divIcon({ className: '', html: '<div class="num-marker" style="width:28px;height:28px">' + (i+1) + '</div>', iconSize: [28, 28], iconAnchor: [14, 14] })
+    }).bindPopup(s.label || (s.lat.toFixed(5) + ', ' + s.lng.toFixed(5))).addTo(markerLayer);
+  });
+  routeLine.setLatLngs(stops.map(s => [s.lat, s.lng]));
+
+  document.getElementById('total').textContent = stops.length < 2 ? '0 km' : fmtDist(routeDistance());
+  const straightEl = document.getElementById('straight');
+  if (stops.length >= 2) {
+    straightEl.textContent = 'Direct (first→last): ' + fmtDist(haversineMeters(stops[0], stops[stops.length-1]));
+  } else {
+    straightEl.textContent = '';
+  }
+  document.getElementById('count').textContent = stops.length;
+
+  const box = document.getElementById('stops');
+  box.innerHTML = '';
+  if (stops.length === 0) {
+    box.innerHTML = '<p class="hint">Click anywhere on the map to add a stop. The blue line is your route, and each stop\'s segment shows the distance from the previous stop.</p>';
+    return;
+  }
+  stops.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'stop';
+    const seg = i > 0
+      ? '<div class="stop-seg">+ ' + fmtDist(haversineMeters(stops[i-1], s)) + ' from stop ' + i + '</div>'
+      : '<div class="stop-seg">start</div>';
+    const name = s.label || (s.lat.toFixed(5) + ', ' + s.lng.toFixed(5));
+    row.innerHTML =
+      '<div class="stop-num">' + (i+1) + '</div>' +
+      '<div class="stop-body"><div class="stop-name"></div>' + seg + '</div>' +
+      '<button class="stop-del" title="Remove stop">&times;</button>';
+    row.querySelector('.stop-name').textContent = name;
+    row.querySelector('.stop-del').onclick = () => removePoint(s.id);
+    row.querySelector('.stop-name').onclick = () => map.flyTo([s.lat, s.lng], 15);
+    box.appendChild(row);
+  });
+}
+
+// ---------- events ----------
+map.on('click', e => addPoint(e.latlng.lat, e.latlng.lng, null));
+
+let debounce;
+document.getElementById('search').addEventListener('input', e => {
+  const q = e.target.value.trim();
+  document.getElementById('results').innerHTML = '';
+  if (q.length < 3) return;
+  clearTimeout(debounce);
+  debounce = setTimeout(() => searchPlaces(q), 450);
+});
+
+document.getElementById('undoBtn').onclick = () => { stops.pop(); refresh(); };
+document.getElementById('clearBtn').onclick = () => {
+  if (stops.length && confirm('Remove all stops?')) { stops = []; refresh(); }
+};
+const unitBtn = document.getElementById('unitBtn');
+unitBtn.textContent = 'Unit: ' + unit;
+unitBtn.onclick = () => {
+  unit = unit === 'km' ? 'mi' : 'km';
+  localStorage.setItem('dm.unit', unit);
+  unitBtn.textContent = 'Unit: ' + unit;
+  refresh();
+};
+
+refresh();
+</script>
+</body>
+</html>
