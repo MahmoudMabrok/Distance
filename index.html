@@ -89,6 +89,16 @@
   .stop-body { flex: 1; min-width: 0; }
   .stop-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .stop-seg { font-size: 11px; color: #6ee7b7; }
+  #locBtn { background: #3b82f6; color: #fff; }
+  #locBtn:hover { background: #2563eb; }
+  #locBtn.busy { background: #4b5563; color: #9ca3af; cursor: wait; }
+  .loc-marker {
+    width: 18px; height: 18px;
+    background: #34d399;
+    border: 3px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 0 0 4px rgba(52,211,153,.35);
+  }
   .stop-del { background: none; color: #9ca3af; padding: 4px 6px; font-size: 15px; }
   .stop-del:hover { color: #f87171; background: none; }
   .hint { font-size: 12px; color: #9ca3af; margin: 0; }
@@ -127,6 +137,9 @@
   </div>
 
   <div class="btn-row">
+    <button id="locBtn" class="active" title="Add my current location as a stop">&#9873; My location</button>
+  </div>
+  <div class="btn-row">
     <button id="unitBtn" title="Toggle units">Unit: km</button>
     <button id="undoBtn">&#8630; Undo last</button>
     <button id="clearBtn" class="danger">Clear all</button>
@@ -144,8 +157,8 @@ let stops = JSON.parse(localStorage.getItem('dm.stops') || '[]'); // {id, lat, l
 let unit  = localStorage.getItem('dm.unit') || 'km';
 
 const map = L.map('map').setView([21, 10], 3);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/">CARTO</a>',
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   maxZoom: 19
 }).addTo(map);
 
@@ -237,6 +250,12 @@ function refresh() {
       icon: L.divIcon({ className: '', html: '<div class="num-marker" style="width:28px;height:28px">' + (i+1) + '</div>', iconSize: [28, 28], iconAnchor: [14, 14] })
     }).bindPopup(s.label || (s.lat.toFixed(5) + ', ' + s.lng.toFixed(5))).addTo(markerLayer);
   });
+  if (lastPos) {
+    L.marker([lastPos.lat, lastPos.lng], {
+      icon: L.divIcon({ className: '', html: '<div class="loc-marker"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }),
+      zIndexOffset: 1000
+    }).bindPopup('Your position').addTo(markerLayer);
+  }
   routeLine.setLatLngs(stops.map(s => [s.lat, s.lng]));
 
   document.getElementById('total').textContent = stops.length < 2 ? '0 km' : fmtDist(routeDistance());
@@ -275,6 +294,36 @@ function refresh() {
 // ---------- events ----------
 map.on('click', e => addPoint(e.latlng.lat, e.latlng.lng, null));
 
+// ---------- current location ----------
+const locBtn = document.getElementById('locBtn');
+let lastPos = null; // {lat, lng} - green dot, re-drawn on every refresh
+
+locBtn.onclick = () => {
+  if (!navigator.geolocation) { alert('Geolocation is not supported by this browser.'); return; }
+  locBtn.classList.add('busy');
+  locBtn.innerHTML = '&#9203; Locating&#8230;';
+
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      const lat = +pos.coords.lat.toFixed(6), lng = +pos.coords.longitude.toFixed(6);
+      locBtn.classList.remove('busy');
+      locBtn.innerHTML = '&#9873; My location';
+      lastPos = { lat, lng };
+      addPoint(lat, lng, '📍 My location');
+      map.flyTo([lat, lng], 16);
+    },
+    err => {
+      locBtn.classList.remove('busy');
+      locBtn.innerHTML = '&#9873; My location';
+      const msg = err.code === err.PERMISSION_DENIED
+        ? 'Location permission denied. Allow location access in your browser and try again.'
+        : 'Could not get your location: ' + err.message;
+      alert(msg);
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+  );
+};
+
 let debounce;
 document.getElementById('search').addEventListener('input', e => {
   const q = e.target.value.trim();
@@ -298,6 +347,13 @@ unitBtn.onclick = () => {
 };
 
 refresh();
+
+// On first visit (no saved stops yet), try to centre the map on the user
+if (stops.length === 0 && navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(pos => {
+    map.setView([pos.coords.latitude, pos.coords.longitude], 14);
+  }, () => {});
+}
 </script>
 </body>
 </html>
