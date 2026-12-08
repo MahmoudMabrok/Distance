@@ -297,6 +297,8 @@ map.on('click', e => addPoint(e.latlng.lat, e.latlng.lng, null));
 // ---------- current location ----------
 const locBtn = document.getElementById('locBtn');
 let lastPos = null; // {lat, lng} - green dot, re-drawn on every refresh
+let gpsWatchId = null; // background high-accuracy GPS refinements
+let lastPointId = null; // id of the "my location" stop (so GPS can nudge it)
 
 function permGuide() {
   let tips = [
@@ -324,29 +326,66 @@ locBtn.onclick = () => {
   locBtn.classList.add('busy');
   locBtn.innerHTML = '&#9203; Locating&#8230;';
 
+  // stop any background GPS watch from a previous tap
+  if (gpsWatchId !== null) { navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null; }
+
+  const finish = () => { locBtn.classList.remove('busy'); locBtn.innerHTML = '&#9873; My location'; };
+
+  // 1) FAST fix first: network/Wi-Fi/cell positioning, usually 1-2 seconds.
   navigator.geolocation.getCurrentPosition(
     pos => {
-      const lat = +pos.coords.lat.toFixed(6), lng = +pos.coords.longitude.toFixed(6);
-      locBtn.classList.remove('busy');
-      locBtn.innerHTML = '&#9873; My location';
-      lastPos = { lat, lng };
-      addPoint(lat, lng, '📍 My location');
-      map.flyTo([lat, lng], 16);
+      finish();
+      firstFix(pos);
     },
     err => {
-      locBtn.classList.remove('busy');
-      locBtn.innerHTML = '&#9873; My location';
       if (err.code === err.PERMISSION_DENIED) {
+        finish();
         alert('Location permission is DENIED for this site, so the browser will not ask again.\n\n' + permGuide());
-      } else if (err.code === err.TIMEOUT) {
-        alert('Could not get your location (timed out). Check that GPS or Wi-Fi is on (Wi-Fi helps a lot), then try again.');
       } else {
-        alert('Could not get your location: ' + err.message + '\n\n' + permGuide());
+        // fast fix failed (usually no Wi-Fi/cell data) -> fall back to GPS,
+        // but cap the wait: a GPS fix can take 30-60s cold.
+        navigator.geolocation.getCurrentPosition(
+          pos => { finish(); firstFix(pos); },
+          err2 => {
+            finish();
+            alert('Could not get your location: ' + err2.message +
+              '\n\nTip: keep the screen open, be outdoors or near a window for the first GPS fix. Wi-Fi on helps a lot even if unused.');
+          },
+          { enableHighAccuracy: true, timeout: 45000, maximumAge: 0 }
+        );
       }
     },
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 } // maximumAge = instant if we have a fresh fix from a previous tap
   );
 };
+
+function firstFix(pos) {
+  const lat = +pos.coords.latitude.toFixed(6), lng = +pos.coords.longitude.toFixed(6);
+  lastPos = { lat, lng };
+  lastPointId = null;
+  addPoint(lat, lng, '📍 My location');
+  // keep the newest stop ref as the location pin id
+  lastPointId = stops[stops.length - 1].id;
+  map.flyTo([lat, lng], 16);
+
+  // 2) Background high-accuracy GPS: silently refines the green dot + stop,
+  //    no further waiting for the user.
+  if (gpsWatchId === null) {
+    gpsWatchId = navigator.geolocation.watchPosition(
+      watchPos => {
+        const wLat = +watchPos.coords.latitude.toFixed(6), wLng = +watchPos.coords.longitude.toFixed(6);
+        lastPos = { lat: wLat, lng: wLng };
+        const stop = stops.find(s => s.id === lastPointId);
+        if (stop && haversineMeters(stop, lastPos) > 10) { // moved >10m -> nudge the stop too
+          stop.lat = wLat; stop.lng = wLng;
+        }
+        refresh(); // re-draws green dot and (if stop moved) the route
+      },
+      () => { /* keep last known position; don't nag */ },
+      { enableHighAccuracy: true, maximumAge: 0 }
+    );
+  }
+}
 
 let debounce;
 document.getElementById('search').addEventListener('input', e => {
@@ -372,11 +411,11 @@ unitBtn.onclick = () => {
 
 refresh();
 
-// On first visit (no saved stops yet), try to centre the map on the user
+// On first visit (no saved stops yet), try to centre the map on the user (fast fix)
 if (stops.length === 0 && navigator.geolocation) {
   navigator.geolocation.getCurrentPosition(pos => {
     map.setView([pos.coords.latitude, pos.coords.longitude], 14);
-  }, () => {});
+  }, () => {}, { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 });
 }
 </script>
 </body>
