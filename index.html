@@ -298,7 +298,28 @@ map.on('click', e => addPoint(e.latlng.lat, e.latlng.lng, null));
 const locBtn = document.getElementById('locBtn');
 let lastPos = null; // {lat, lng} - green dot, re-drawn on every refresh
 
+function permGuide() {
+  let tips = [
+    'How to fix:',
+    '',
+    '1) If this page is embedded in another site: open this address directly in its own tab, and ask the embedding site to add allow="geolocation" to its <iframe>.'
+  ];
+  if (window.location.protocol === 'https:') {
+    tips.push('', '2) You may have Denied before — re-allow it:');
+    tips.push('   • Chrome (phone): tap the "a" icon left of the address bar → Site settings → Location → Allow, then reload.');
+    tips.push('   • Chrome (desktop): tab lock/clock icon → Site settings → Location → Allow.');
+  } else {
+    tips.push('', '2) Geolocation only works over HTTPS — open this page with https:// (or on your phone via the public URL, not a local file).');
+  }
+  if (window.top !== window.self) tips.push('', '(Note: this page is running inside a frame/iframe, which blocks location unless the parent page allows it.)');
+  return tips.join('\n');
+}
+
 locBtn.onclick = () => {
+  if (!window.isSecureContext) {
+    alert('Location needs a secure (HTTPS) connection. You are on ' + window.location.protocol + ' — open the site via https:// to use "My location".\n\n' + permGuide());
+    return;
+  }
   if (!navigator.geolocation) { alert('Geolocation is not supported by this browser.'); return; }
   locBtn.classList.add('busy');
   locBtn.innerHTML = '&#9203; Locating&#8230;';
@@ -315,10 +336,13 @@ locBtn.onclick = () => {
     err => {
       locBtn.classList.remove('busy');
       locBtn.innerHTML = '&#9873; My location';
-      const msg = err.code === err.PERMISSION_DENIED
-        ? 'Location permission denied. Allow location access in your browser and try again.'
-        : 'Could not get your location: ' + err.message;
-      alert(msg);
+      if (err.code === err.PERMISSION_DENIED) {
+        alert('Location permission is DENIED for this site, so the browser will not ask again.\n\n' + permGuide());
+      } else if (err.code === err.TIMEOUT) {
+        alert('Could not get your location (timed out). Check that GPS or Wi-Fi is on (Wi-Fi helps a lot), then try again.');
+      } else {
+        alert('Could not get your location: ' + err.message + '\n\n' + permGuide());
+      }
     },
     { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
   );
